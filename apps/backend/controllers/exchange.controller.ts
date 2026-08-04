@@ -13,7 +13,7 @@ import {
   getKlinesBySymbol,
 } from "database";
 import type { PlaceOrderRequest } from "types";
-import { placeOrderSchema } from "../validators/exchange.schema";
+import { placeOrderSchema, closePositionSchema } from "../validators/exchange.schema";
 import { parseBody } from "../utils/jwt";
 
 export async function resetExchange(req: Request, res: Response) {
@@ -56,6 +56,32 @@ export async function placeOrder(req: Request, res: Response) {
   } catch (error) {
     res.status(500).json({
       error: error instanceof Error ? error.message : "Failed to place order",
+    });
+  }
+}
+
+export async function closePosition(req: Request, res: Response) {
+  const userId = req.userId as string;
+  const symbol = req.params.symbol as string;
+  if (!symbol) {
+    return res.status(400).json({ error: "symbol required" });
+  }
+
+  const parsed = parseBody(closePositionSchema, req.body ?? {}, res);
+  if (!parsed) return;
+
+  try {
+    const data = await loopback({
+      messageType: "close_position",
+      userId,
+      symbol,
+      slippage: String(parsed.slippage ?? 100),
+    });
+    res.status(200).json(data);
+  } catch (error) {
+    res.status(500).json({
+      error:
+        error instanceof Error ? error.message : "Failed to close position",
     });
   }
 }

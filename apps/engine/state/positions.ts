@@ -3,6 +3,15 @@ import type { Position } from "types";
 import type { Side } from "./orderbook";
 const positions = new Map<string, Map<string, Position>>(); // userId -> symbol -> position
 
+/** uPnL from engine mark price (same value close will realize). */
+export function computeUnrealizedPnl(position: Position): number {
+  const mark = getMarkPrice(position.symbol);
+  if (position.side === "long") {
+    return (mark - position.averageEntryPrice) * position.quantity;
+  }
+  return (position.averageEntryPrice - mark) * position.quantity;
+}
+
 export function resetPositions() {
   positions.clear();
 }
@@ -43,11 +52,7 @@ export function getPositionsView(userId: string) {
   return {
     userId,
     positions: list.map((p) => {
-      const mark = getMarkPrice(p.symbol);
-      const unrealizedPnl =
-        p.side === "long"
-          ? (mark - p.averageEntryPrice) * p.quantity
-          : (p.averageEntryPrice - mark) * p.quantity;
+      const unrealizedPnl = computeUnrealizedPnl(p);
       const liquidationPrice =
         p.side === "long"
           ? p.averageEntryPrice * (1 - 1 / p.leverage + 0.005)
@@ -74,14 +79,18 @@ export function getAllPositionsForSymbol(symbol: string) {
   return result;
 }
 
+export function getOpenPosition(
+  userId: string,
+  symbol: string,
+): Position | undefined {
+  return positions.get(userId)?.get(symbol);
+}
+
 export function removePosition(userId: string, symbol: string) {
   positions.get(userId)?.delete(symbol);
 }
 
-export function getPositionEquityTotals(
-  userId: string,
-  getMark: (symbol: string) => number,
-) {
+export function getPositionEquityTotals(userId: string) {
   const userPos = positions.get(userId);
   if (!userPos) return { positionMargin: 0, unrealizedPnl: 0 };
 
@@ -89,12 +98,8 @@ export function getPositionEquityTotals(
   let unrealizedPnl = 0;
 
   for (const p of userPos.values()) {
-    const mark = getMark(p.symbol);
     positionMargin += p.margin;
-    unrealizedPnl +=
-      p.side === "long"
-        ? (mark - p.averageEntryPrice) * p.quantity
-        : (p.averageEntryPrice - mark) * p.quantity;
+    unrealizedPnl += computeUnrealizedPnl(p);
   }
 
   return { positionMargin, unrealizedPnl };

@@ -2,6 +2,7 @@ import type { EngineResponse, ToEngine } from "types";
 import { resetAll } from "../state/reset";
 import { createUser, getBalanceView } from "../state/users";
 import { getOrderBookView, placeOrder } from "../state/orderbook";
+import { closePositionByMarket } from "./closePosition";
 import { updateMarkPrice } from "./markPrice";
 import { applyFunding } from "./funding";
 import { getPositionsView } from "../state/positions";
@@ -33,6 +34,16 @@ export async function dispatch(
       return {
         ok: true,
         data: { ok: true, userId: message.userId },
+      };
+    case "close_position":
+      const closeResult = await closePositionByMarket(
+        message.userId,
+        message.symbol,
+        Number(message.slippage) || 100,
+      );
+      return {
+        ok: true,
+        data: closeResult,
       };
     case "place_order":
       const result = await placeOrder({

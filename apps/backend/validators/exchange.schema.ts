@@ -13,3 +13,7 @@ export const placeOrderSchema = z.object({
 });
 
 export type PlaceOrderInput = z.infer<typeof placeOrderSchema>;
+
+export const closePositionSchema = z.object({
+  slippage: z.coerce.number().min(1).max(10000).int().optional(),
+});

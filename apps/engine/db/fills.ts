@@ -45,3 +45,27 @@ export async function persistTradeFill(input: TradeFillInput) {
 export async function resetFills() {
   await prisma.fill.deleteMany();
 }
+
+/** Single fill row when a position is closed without a book counterparty. */
+export async function persistCloseFill(input: {
+  orderId: string;
+  userId: string;
+  symbol: string;
+  side: Side;
+  quantity: number;
+  price: number;
+}) {
+  const marketId = await getMarketId(input.symbol);
+  await prisma.fill.create({
+    data: {
+      orderId: input.orderId,
+      userId: input.userId,
+      marketId,
+      side: input.side,
+      role: "taker",
+      quantity: input.quantity,
+      price: input.price,
+      fee: 0,
+    },
+  });
+}

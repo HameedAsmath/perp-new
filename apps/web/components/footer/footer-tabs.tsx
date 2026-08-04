@@ -1,9 +1,11 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 import {
+  closePositionApi,
   getBalanceApi,
   getFillsApi,
   getMarketsApi,
@@ -66,27 +68,32 @@ export function FooterTabs() {
   const [marketMap, setMarketMap] = useState<Record<string, string>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [closingSymbol, setClosingSymbol] = useState<string | null>(null)
+  const [closeMessage, setCloseMessage] = useState<string | null>(null)
+
+  const loadAccountData = useCallback(async () => {
+    const [b, pos, ords, fls, markets] = await Promise.all([
+      getBalanceApi(),
+      getPositionsApi(),
+      getOrdersApi(),
+      getFillsApi(),
+      getMarketsApi(),
+    ])
+    setBalance(b as Balance)
+    setPositions(pos.positions)
+    setOrders(ords)
+    setFills(fls)
+    setMarketMap(Object.fromEntries(markets.map((m) => [m.id, m.slug])))
+    setError(null)
+  }, [])
 
   useEffect(() => {
     let cancelled = false
 
     async function load() {
       try {
-        const [b, pos, ords, fls, markets] = await Promise.all([
-          getBalanceApi(),
-          getPositionsApi(),
-          getOrdersApi(),
-          getFillsApi(),
-          getMarketsApi(),
-        ])
         if (cancelled) return
-
-        setBalance(b as Balance)
-        setPositions(pos.positions)
-        setOrders(ords)
-        setFills(fls)
-        setMarketMap(Object.fromEntries(markets.map((m) => [m.id, m.slug])))
-        setError(null)
+        await loadAccountData()
       } catch (e) {
         if (cancelled) return
         setError(e instanceof Error ? e.message : "Failed to load account data")
@@ -101,7 +108,31 @@ export function FooterTabs() {
       cancelled = true
       clearInterval(id)
     }
-  }, [])
+  }, [loadAccountData])
+
+  async function handleClosePosition(symbol: string) {
+    setClosingSymbol(symbol)
+    setCloseMessage(null)
+    try {
+      const result = await closePositionApi(symbol)
+      if (result.status === "filled") {
+        setCloseMessage(`Closed ${symbol} at market`)
+      } else if (result.status === "partially_filled") {
+        setCloseMessage(`Partially closed ${symbol} — check open size`)
+      } else {
+        setCloseMessage(
+          result.reason ?? `Could not close ${symbol} (${result.status})`
+        )
+      }
+      await loadAccountData()
+    } catch (e) {
+      setCloseMessage(
+        e instanceof Error ? e.message : `Failed to close ${symbol}`
+      )
+    } finally {
+      setClosingSymbol(null)
+    }
+  }
 
   const symbol = (marketId: string) =>
     marketMap[marketId] ?? marketId.slice(0, 8)
@@ -136,6 +167,12 @@ export function FooterTabs() {
           Order History
         </TabsTrigger>
       </TabsList>
+
+      {closeMessage && (
+        <p className="shrink-0 px-3 py-1 text-xs text-muted-foreground">
+          {closeMessage}
+        </p>
+      )}
 
       {error && (
         <p className="shrink-0 px-3 py-1 text-xs text-red-text">{error}</p>
@@ -190,7 +227,8 @@ export function FooterTabs() {
                     <th className="py-1.5 pr-2 text-right">Size</th>
                     <th className="py-1.5 pr-2 text-right">Entry</th>
                     <th className="py-1.5 pr-2 text-right">uPnL</th>
-                    <th className="py-1.5 text-right">Liq.</th>
+                    {/* <th className="py-1.5 pr-2 text-right">Liq.</th> */}
+                    <th className="py-1.5 text-right">Close</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -216,8 +254,19 @@ export function FooterTabs() {
                       >
                         {fmt(p.unrealizedPnl, 2)}
                       </td>
-                      <td className="py-1.5 text-right tabular-nums">
+                      {/* <td className="py-1.5 pr-2 text-right tabular-nums">
                         {fmt(p.liquidationPrice, 1)}
+                      </td> */}
+                      <td className="py-1.5 text-right">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          disabled={closingSymbol === p.symbol}
+                          onClick={() => void handleClosePosition(p.symbol)}
+                        >
+                          {closingSymbol === p.symbol ? "Closing…" : "Close"}
+                        </Button>
                       </td>
                     </tr>
                   ))}

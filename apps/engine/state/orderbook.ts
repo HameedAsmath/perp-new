@@ -1,4 +1,7 @@
-import { openOrAddPosition } from "./positions";
+import {
+  computeMarginForNewExposureAfterFill,
+  settlePositionFill,
+} from "./positionSettlement";
 import { getUser, requiredMargin, type UserAccount } from "./users";
 import type { RestingOrder } from "types";
 import {
@@ -34,6 +37,8 @@ export type PlaceOrderInput = {
   leverage?: number;
   postOnly?: boolean;
   slippage?: number;
+  /** When true, fill size cannot exceed open position (used for market close). */
+  reduceOnly?: boolean;
 };
 
 export type Fill = {
@@ -149,44 +154,53 @@ function applyMakerFill(
   fillQty: number,
   fillPrice: number,
 ) {
-  const makerUser = getUser(maker.userId);
+  const makerAccount = getUser(maker.userId);
+
+  // Limit order had collateral locked at the order price; release that slice.
   const limitLockReleased = requiredMargin(
     maker.price,
     fillQty,
     maker.leverage,
   );
-
-  makerUser.lockedMargin -= limitLockReleased;
+  makerAccount.lockedMargin -= limitLockReleased;
   maker.quantity -= fillQty;
 
-  const positionMargin = requiredMargin(fillPrice, fillQty, maker.leverage);
-
-  openOrAddPosition(
-    maker.userId,
-    maker.symbol,
-    maker.side,
-    fillQty,
+  const settlement = settlePositionFill({
+    userId: maker.userId,
+    symbol: maker.symbol,
+    fillSide: maker.side,
+    fillQuantity: fillQty,
     fillPrice,
-    positionMargin,
-    maker.leverage,
-  );
+    leverage: maker.leverage,
+  });
+
+  // If maker only closed exposure, unused limit lock goes back to available balance.
+  const unusedLimitLock =
+    limitLockReleased - settlement.marginRequiredForNewExposure;
+  if (unusedLimitLock > 0) {
+    makerAccount.availableBalance += unusedLimitLock;
+  } else if (settlement.marginRequiredForNewExposure > limitLockReleased) {
+    makerAccount.availableBalance -=
+      settlement.marginRequiredForNewExposure - limitLockReleased;
+  }
 }
 
 function applyTakerFill(
   input: PlaceOrderInput,
   fillQty: number,
   fillPrice: number,
-  fillMargin: number,
-) {
-  openOrAddPosition(
-    input.userId,
-    input.symbol,
-    input.side,
-    fillQty,
+): number {
+  const settlement = settlePositionFill({
+    userId: input.userId,
+    symbol: input.symbol,
+    fillSide: input.side,
+    fillQuantity: fillQty,
     fillPrice,
-    fillMargin,
-    input.leverage ?? 1,
-  );
+    leverage: input.leverage ?? 1,
+    reduceOnly: input.reduceOnly,
+  });
+
+  return settlement.marginRequiredForNewExposure;
 }
 
 function finalizeMarketOrder(
@@ -317,21 +331,20 @@ export async function placeOrder(
     }
   }
 
-  const initialLock = requiredMargin(
-    lockPriceForOrder(input),
-    input.quantity,
-    leverage,
-  );
+  // Step 2: pre-trade margin check — skip lock for reduce-only closes.
+  const skipMarginLock = input.reduceOnly === true;
+  const initialLock = skipMarginLock
+    ? 0
+    : requiredMargin(lockPriceForOrder(input), input.quantity, leverage);
 
   // Step 1: post-only check (before any lock) user wants to be a maker
   if (input.postOnly && input.type === "limit" && input.price != null) {
-    // post only true means user wants that order to be sit on orderbook
     if (wouldCross(input.symbol, input.side, input.price)) {
       await persistRejectedOrder(
         orderId,
         input,
         "post-only order would take liquidity",
-      ); // add it in the orders table
+      );
       return rejected(
         orderId,
         input.quantity,
@@ -339,8 +352,8 @@ export async function placeOrder(
       );
     }
   }
-  // Step 2: pre-trade margin check and order size check and leverage check
-  if (user.availableBalance < initialLock) {
+
+  if (!skipMarginLock && user.availableBalance < initialLock) {
     await persistRejectedOrder(orderId, input, "insufficient margin");
     return rejected(orderId, input.quantity, "insufficient margin");
   }
@@ -350,9 +363,11 @@ export async function placeOrder(
     return rejected(orderId, input.quantity, "leverage exceeds max");
   }
 
-  // Step 3: lock initial margin
-  user.availableBalance -= initialLock;
-  user.lockedMargin += initialLock;
+  // Step 3: lock initial margin (opening orders only)
+  if (initialLock > 0) {
+    user.availableBalance -= initialLock;
+    user.lockedMargin += initialLock;
+  }
 
   // let marginLocked = initialLock;
   let marginUsed = 0;
@@ -370,19 +385,42 @@ export async function placeOrder(
     }
     const fillQty = Math.min(remaining, maker.quantity);
     const fillPrice = maker.price;
-    const fillMargin = requiredMargin(fillPrice, fillQty, leverage);
-    // Market: check if this fill (or full remaining) is affordable because it can go above locked price
+
     if (input.type === "market" && exceedsSlippage(input, maker.price)) {
       break;
     }
     if (
       input.type === "market" &&
+      !skipMarginLock &&
       wouldExceedLockedMargin(makers, input.quantity, leverage, initialLock)
     ) {
       user.availableBalance += initialLock;
       user.lockedMargin -= initialLock;
-      await persistRejectedOrder(orderId, input, "insufficient margin"); // add it in the orders table
+      await persistRejectedOrder(orderId, input, "insufficient margin");
       return rejected(orderId, input.quantity, "insufficient margin");
+    }
+
+    // Counterparty (maker) must afford any new exposure this fill would open.
+    const makerOpenMarginNeeded = computeMarginForNewExposureAfterFill(
+      maker.userId,
+      input.symbol,
+      maker.side,
+      fillQty,
+      fillPrice,
+      maker.leverage,
+    );
+    const makerLimitLockForFill = requiredMargin(
+      maker.price,
+      fillQty,
+      maker.leverage,
+    );
+    const makerAccount = getUser(maker.userId);
+    const makerSpendableForOpen =
+      makerLimitLockForFill + makerAccount.availableBalance;
+
+    if (makerOpenMarginNeeded > makerSpendableForOpen) {
+      makerIdx++;
+      continue;
     }
 
     // Execute fill
@@ -394,22 +432,10 @@ export async function placeOrder(
       takerUserId: input.userId,
       makerSide: maker.side,
     });
-    applyMakerFill(maker, fillQty, fillPrice); // update maker book + maker user margin + maker position
-    await persistMakerFill(maker.orderId, maker.quantity, fillQty); // change the orders table
-    // await persistTradeFill({
-    //   // add it in the fills table
-    //   symbol: input.symbol,
-    //   price: fillPrice,
-    //   quantity: fillQty,
-    //   makerOrderId: maker.orderId,
-    //   makerUserId: maker.userId,
-    //   makerSide: maker.side,
-    //   takerOrderId: orderId, // incoming placed order
-    //   takerUserId: input.userId,
-    //   takerSide: input.side,
-    // });
-    applyTakerFill(input, fillQty, fillPrice, fillMargin);
-    marginUsed += fillMargin;
+    applyMakerFill(maker, fillQty, fillPrice);
+    await persistMakerFill(maker.orderId, maker.quantity, fillQty);
+    const openMarginUsed = applyTakerFill(input, fillQty, fillPrice);
+    marginUsed += openMarginUsed;
     remaining -= fillQty;
     if (maker.quantity === 0) {
       cancelRestingOrder(maker); // remove from orderbook

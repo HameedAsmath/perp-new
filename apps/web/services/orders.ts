@@ -73,6 +73,14 @@ export async function getMarketPrice(symbol: string, side: "long" | "short") {
     : (book.bids[0]?.price ?? 0)
 }
 
+export async function closePositionApi(symbol: string, slippageBps = 100) {
+  const { data } = await api.post<PlaceOrderResponse>(
+    `/api/me/positions/${encodeURIComponent(symbol)}/close`,
+    { slippage: slippageBps }
+  )
+  return data
+}
+
 export async function getBalanceApi() {
   const { data } = await api.get<BalanceResponse>("/api/me/balance")
   return data

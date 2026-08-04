@@ -2,6 +2,7 @@ import { Router } from "express";
 import {
   placeOrder,
   resetExchange,
+  closePosition,
   getUserBalance,
   getUserPositions,
   applyFunding,
@@ -30,6 +31,7 @@ if (process.env.NODE_ENV !== "production") {
 
 exchangeRouter.post("/reset", authMiddleware, resetExchange);
 exchangeRouter.post("/orders", authMiddleware, placeOrder);
+exchangeRouter.post("/me/positions/:symbol/close", authMiddleware, closePosition);
 exchangeRouter.get("/me/balance", authMiddleware, getUserBalance);
 exchangeRouter.get("/me/positions", authMiddleware, getUserPositions);
 exchangeRouter.get("/me/orders", authMiddleware, getOrders);

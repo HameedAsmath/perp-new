@@ -25,6 +25,12 @@ export type ToEngine =
       initialBalance: string;
     }
   | {
+      messageType: "close_position";
+      userId: string;
+      symbol: string;
+      slippage: string;
+    }
+  | {
       messageType: "place_order";
       userId: string;
       symbol: string;

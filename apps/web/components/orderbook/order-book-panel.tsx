@@ -15,7 +15,7 @@ function emptyBook(symbol: string): OrderBookView {
 
 export function OrderBookPanel({
   symbol = "BTC-PERP",
-  wsUrl = "ws://localhost:4000",
+  wsUrl = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:4000",
 }: OrderBookPanelProps) {
   const [data, setData] = useState<OrderBookView>(() => emptyBook(symbol))
 

@@ -1,6 +1,6 @@
 import { getMarkPrice } from "../state/markPrices";
 import { getAllPositionsForSymbol } from "../state/positions";
-import type { Position } from "../state/positions";
+import type { Position } from "types";
 import { runAdl } from "../handlers/adl";
 import { getUser } from "../state/users";
 import { removePosition } from "../state/positions";

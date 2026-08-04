@@ -1,5 +1,4 @@
 import { getPositionEquityTotals } from "./positions";
-import { getMarkPrice } from "./markPrices";
 
 export type UserAccount = {
   availableBalance: number;
@@ -30,10 +29,7 @@ export function getUser(userId: string) {
 
 export function getBalanceView(userId: string) {
   const user = getUser(userId);
-  const { positionMargin, unrealizedPnl } = getPositionEquityTotals(
-    userId,
-    getMarkPrice,
-  );
+  const { positionMargin, unrealizedPnl } = getPositionEquityTotals(userId);
   const totalEquity =
     user.availableBalance + user.lockedMargin + positionMargin + unrealizedPnl;
 
@@ -54,6 +50,7 @@ export function requiredMargin(price: number, qty: number, leverage: number) {
 export function exportUsers(): Record<string, UserAccount> {
   return Object.fromEntries(users);
 }
+
 export function importUsers(data: Record<string, UserAccount>) {
   users.clear();
   for (const [id, account] of Object.entries(data)) {
