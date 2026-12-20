@@ -9,5 +9,6 @@ bun install --frozen-lockfile
 rm -rf deploy/vps/dist
 for app in backend engine; do
   bun build "apps/$app/index.ts" --target=node --format=esm --external pg-native \
+    --define 'process.env.NODE_ENV="production"' \
     --outfile "deploy/vps/dist/$app.mjs"
 done
