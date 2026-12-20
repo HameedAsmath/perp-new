@@ -1,0 +1,79 @@
+# Perp exchange on the VPS: API/WebSocket + matching engine + its own Redis.
+# Uses the shared Caddy and Postgres (the "infra" stack must be running).
+# .env on the server: DB_PASSWORD, JWT_SECRET, FRONTEND_URL
+name: perp
+
+x-app: &app
+  build: .
+  image: perp
+  restart: unless-stopped
+  # The app logs every second; don't let that fill the disk
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+x-env: &env
+  DATABASE_URL: postgresql://perp:${DB_PASSWORD:?set DB_PASSWORD in .env}@postgres:5432/perp
+  REDIS_URL: redis://redis:6379
+
+services:
+  backend:
+    <<: *app
+    environment:
+      <<: *env
+      PORT: "4000"
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      FRONTEND_URL: ${FRONTEND_URL:?set FRONTEND_URL in .env}
+    depends_on:
+      redis: { condition: service_healthy }
+      engine: { condition: service_started }
+    networks:
+      default:
+      db:
+      web:
+        aliases: [perp-api]             # Caddy proxies to this name
+    mem_limit: 384m
+    cpus: 1
+    healthcheck:                        # goes through Redis and the engine too
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/api/orderbook/BTC-PERP').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 12s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+
+  engine:
+    <<: *app
+    command: ["node", "engine.mjs"]
+    environment:
+      <<: *env
+      SNAPSHOT_PATH: /data/latest.json  # balances, positions and the order book live here
+    depends_on:
+      redis: { condition: service_healthy }
+    networks: [default, db]
+    volumes:
+      - engine_data:/data
+    mem_limit: 384m
+    cpus: 1
+
+  redis:
+    image: redis:8
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "100mb", "--maxmemory-policy", "noeviction"]
+    networks: [default]
+    volumes:
+      - redis_data:/data
+    mem_limit: 160m
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  web:
+    external: true
+  db:
+    external: true
+
+volumes:
+  engine_data:
+  redis_data:

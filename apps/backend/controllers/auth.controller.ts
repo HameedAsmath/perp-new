@@ -1,5 +1,6 @@
 import type { Request, Response } from "express";
 import type { ZodType } from "zod";
+import bcrypt from "bcryptjs";
 import { prisma } from "database";
 import { signToken } from "../utils/jwt";
 import { signinSchema, signupSchema } from "../validators/auth.schema";
@@ -37,10 +38,7 @@ export async function signup(req: Request, res: Response) {
   const { username, email, password } = parsed;
 
   try {
-    const hashedPassword = await Bun.password.hash(password, {
-      algorithm: "bcrypt",
-      cost: 10,
-    });
+    const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await prisma.user.create({
       data: { username, email, password: hashedPassword },
@@ -95,7 +93,7 @@ export async function signin(req: Request, res: Response) {
       return;
     }
 
-    const valid = await Bun.password.verify(password, user.password);
+    const valid = await bcrypt.compare(password, user.password);
 
     if (!valid) {
       res.status(401).json({

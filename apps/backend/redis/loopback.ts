@@ -66,6 +66,9 @@ export async function loopback(message: ToEngine, timeoutMs = 10_000) {
       reject,
       timer,
     });
-    producer.xAdd("to-engine", "*", toStreamFields(correlationId, message));
+    producer.xAdd("to-engine", "*", toStreamFields(correlationId, message), {
+      // keep the stream short so Redis doesn't fill up
+      TRIM: { strategy: "MAXLEN", strategyModifier: "~", threshold: 1000 },
+    });
   });
 }

@@ -1,0 +1,6 @@
+# Goes in the shared Caddy's sites/ folder on the VPS (~/apps/loveable/deploy/infra/sites/)
+api.perp.asmath.online {
+	encode zstd gzip
+	# REST and WebSocket share one port; "perp-api" is the backend's alias on the "web" network
+	reverse_proxy perp-api:4000
+}

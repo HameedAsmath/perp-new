@@ -4,12 +4,14 @@ import { reader, publisher } from "./redis/client";
 import {
   loadSnapshot,
   restoreSnapshot,
+  saveSnapshotOnShutdown,
   startSnapshotScheduler,
 } from "./snapshot";
 
 startSnapshotScheduler();
 const snapshot = await loadSnapshot();
 if (snapshot) restoreSnapshot(snapshot);
+saveSnapshotOnShutdown(); // only once the old state is loaded
 
 const GROUP = "engine";
 const CONSUMER = "engine-1";

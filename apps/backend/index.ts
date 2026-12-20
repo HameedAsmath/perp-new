@@ -12,7 +12,11 @@ import type { OrderBookView } from "types";
 const port = process.env.PORT || 4000;
 
 const app = express();
-app.use(cors({ origin: process.env.FRONTEND_URL || "http://localhost:3000" }));
+// One or more frontend addresses, separated by commas
+const origins = (process.env.FRONTEND_URL || "http://localhost:3000")
+  .split(",")
+  .map((url) => url.trim());
+app.use(cors({ origin: origins }));
 app.use(express.json());
 app.use(routes);
 
