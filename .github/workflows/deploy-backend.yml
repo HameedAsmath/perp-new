@@ -1,0 +1,56 @@
+# Push to main → build the backend and engine → deploy them to the VPS.
+# (The frontend deploys itself: Vercel builds every push to main.)
+name: Deploy backend
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/backend/**"
+      - "apps/engine/**"
+      - "!apps/engine/data/**"
+      - "packages/database/**"
+      - "packages/types/**"
+      - "deploy/vps/**"
+      - "bun.lock"
+      - ".github/workflows/deploy-backend.yml"
+  workflow_dispatch: # "Run workflow" button, to redeploy by hand
+
+# One deploy at a time; a newer push waits instead of cancelling a deploy halfway
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  VPS_HOST: 104.207.84.128
+  VPS_USER: hameed
+  # The server's public host key (not a secret): stops a fake server from receiving the deploy
+  VPS_KNOWN_HOST: "104.207.84.128 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE/kmIoIG3pV2suBrwXmOl8OtkBSTkTf6lr5lyJPVofU"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash # with pipefail
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      - name: Build
+        run: bash deploy/vps/build.sh
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$VPS_KNOWN_HOST" > ~/.ssh/known_hosts
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          # The key can only run this app's deploy (forced command on the server), nothing else
+          tar -C deploy/vps -czf - --exclude .env . \
+            | ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "$VPS_USER@$VPS_HOST"
